@@ -6,7 +6,7 @@ A collection of reusable AI agent skills structured for [`npx skills`](https://s
 
 | Skill | Description |
 | :--- | :--- |
-| [`ship-swarm`](skills/ship-swarm/SKILL.md) | **Plan → Configure → Swarm → Integrate & Two-Stage Review.** Plan a task first, then ship the approved plan with a parallel swarm after confirming worker count, model(s), and review/TDD gates. |
+| [`ship-swarm`](skills/ship-swarm/SKILL.md) | **Plan → Configure → Parallel Execute → Integrate & Two-Stage Review.** Cross-agent workflow (Antigravity, Claude Code, Codex) to plan a task first, then ship it with parallel workers after confirming worker count, model(s), and review/TDD gates. |
 
 ## Installation
 
