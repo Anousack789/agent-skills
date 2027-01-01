@@ -2,9 +2,9 @@
 name: ship-swarm
 description: >-
   Cross-agent workflow: plan a task first, then ship the approved plan with
-  parallel workers after confirming worker count, model allocation and
-  review/TDD gates. Select Main and worker models independently and verify
-  runtime evidence. Supports Antigravity (swarm), Claude Code (Agent Teams /
+  parallel workers. Default workers to one available model tier below Main
+  without asking. Main handles work when no lower tier can be confirmed.
+  Verify runtime evidence. Supports Antigravity (swarm), Claude Code (Agent Teams /
   worktree subagents), and Codex (multi-agent / git worktrees). Use when the
   user asks to plan and execute with a swarm or parallel agents, requests
   ship-swarm, or wants to approve a plan and choose worker counts and models
@@ -23,13 +23,13 @@ Detect your current agent runtime and use its native orchestration mechanism (ne
 | Runtime | Model Options | Parallel Workers & Isolation | Cleanup |
 | :--- | :--- | :--- | :--- |
 | **Antigravity** (`swarm` tool available) | Call `swarm` (`action: "models"`) for the live list | `swarm` (`title`, `add`, `model`). Use `workspace: "share"` for concurrent writers, `"inherit"` for read-only reviewers/external repos, `"branch"` for isolated clones. Use `n`/`tasks` for homogeneous batches. | `swarm` (`action: "kill"`) after verification |
-| **Claude Code** (`Agent` tool / Agent Teams) | Offer Claude tiers (`opus`, `sonnet`, `haiku`) or inherit current model | Use **Agent Teams** if enabled, otherwise spawn parallel `Agent` subagents in one turn with `isolation: "worktree"` for concurrent writers and default workspace for read-only reviewers. | Remove temporary worktrees after merging & verification |
-| **Codex** (multi-agent / subagents) | Offer available Codex model(s) / reasoning effort, or inherit current config | Spawn parallel subagents with disjoint file ownership; if subagents share one working tree, isolate concurrent writers in separate `git worktree` checkouts. | Remove temporary worktrees after merging & verification |
-| **Fallback** (no subagent/swarm tool) | Current session model | Tell the user parallel workers are unavailable in this runtime and offer to execute the approved workstreams sequentially under the same Shared Contract and review gates. | — |
+| **Claude Code** (`Agent` tool / Agent Teams) | Check available Claude tiers (`opus` > `sonnet` > `haiku`) | Use **Agent Teams** if enabled, otherwise spawn parallel `Agent` subagents in one turn with `isolation: "worktree"` for concurrent writers and default workspace for read-only reviewers. | Remove temporary worktrees after merging & verification |
+| **Codex** (multi-agent / subagents) | Check available models and effort via `list_agent_models` when exposed | Spawn parallel subagents with disjoint file ownership; if subagents share one working tree, isolate concurrent writers in separate `git worktree` checkouts. | Remove temporary worktrees after merging & verification |
+| **Fallback** (no subagent/swarm tool) | Current session model | Tell the user parallel workers are unavailable in this runtime and execute the approved workstreams sequentially under the same Shared Contract and review gates. | — |
 
 ## Phase 1: Plan (Read-Only)
 
-1. Inspect the relevant codebase(s), docs, and constraints. Check current Main model/effort and available worker overrides. For model or effort requirements, read [Model selection and verification](references/models.md) before proposing assignments.
+1. Inspect the relevant codebase(s), docs, and constraints. Check current Main model/effort and available worker overrides. Always read [Model selection and verification](references/models.md) before proposing assignments.
 2. Break the work into parallel **workstreams** with disjoint ownership:
    - Assign explicit owned files/modules so concurrent writers stay collision-free.
    - Mark each workstream's isolation mode: **isolated writer** (`share`/`branch` in Antigravity, `worktree` in Claude Code/Codex) vs. **read-only** (`inherit`/shared workspace for reviewers, verifiers, or external repos).
@@ -49,17 +49,14 @@ Detect your current agent runtime and use its native orchestration mechanism (ne
 
 Once the plan is approved, collect the configuration (skip asking for anything the user already specified):
 
-1. Resolve Main separately. For each worker use its explicit choice first, then the explicit worker default, then the existing choices below. Resolve requested reasoning effort independently. Never change global configuration.
+1. Use the [preflight allocation](references/models.md#preflight) for every worker, including reviewers and replacements. Apply individual choices, then user-specified worker defaults, then one available tier below Main. Show automatic assignments in the plan without asking for model selection or separate confirmation. Resolve requested reasoning effort independently. Never change global configuration.
 2. Ask the user (using your runtime's interactive question tool if available, otherwise a concise prompt) to confirm:
    - **Worker count & layout:** Keep the planned workstreams, adjust count, or shard a role across `N` workers.
-   - **Model assignment:**
-     - **Single model for all workers** (inherit coordinator's model, or one chosen model).
-     - **Split models by role** (e.g., a faster/economical model for implementation workers, and a stronger model for review/verification or complex workstreams).
    - **Quality gates (optional, with sensible defaults):**
-     - **Review:** Coordinator performs Two-Stage Review inline *(Recommended)*, or spawn a dedicated read-only `reviewer` worker (optionally on a stronger model).
+     - **Review:** Coordinator performs Two-Stage Review inline *(Recommended)*, or spawn a dedicated read-only `reviewer` worker.
      - **TDD:** Standard implementation + unit tests *(Recommended)*, or strict red-green-refactor per worker.
 
-**Gate:** Before spawning, confirm approval and recheck Main and worker availability. Stop on Main mismatch, unsupported overrides or unresolved requirements per [preflight](references/models.md). Without model or effort requirements, retain the usual configuration flow and add no verification gate.
+**Gate:** Before spawning, confirm approval and recheck Main and worker availability. Stop on unresolved explicit requirements per [preflight](references/models.md). If automatic selection fails, Main takes the affected work without a model prompt. If no workers remain, skip Phase 3, execute the approved work sequentially and continue to Phase 4.
 
 ## Phase 3: Launch & Coordinate Parallel Workers
 
@@ -68,12 +65,12 @@ This skill explicitly authorizes invoking your runtime's swarm or parallel subag
 1. Initialize the run if your runtime supports it (e.g., in Antigravity, call `swarm` with `action: "title"`).
 2. Spawn the confirmed implementation workers using your runtime's adapter:
    - Use clear lowercase names within the runtime's limits (up to 24 chars, letters, digits and underscores on Codex, kebab-case where supported). Avoid `all`, `coordinator` and reserved prefixes.
-   - Apply approved isolation and explicit overrides, checking the live schema. On Codex use `fork_turns: "none"` when required for overrides. Give every worker a [self-contained brief](references/models.md#worker-brief).
+   - Apply approved isolation and pass each resolved model explicitly unless inheritance was requested, checking the live schema. On Codex use `fork_turns: "none"` when required for overrides. Give every worker a [self-contained brief](references/models.md#worker-brief).
    - For explicit worker model or effort requirements, start on hold where supported. [Verify and report](references/models.md#runtime-check) each agent before releasing work. Stop mismatches and seek approval for unverified requirements. Never infer a match from spawn arguments or inheritance. Apply the same process to late reviewers and replacements.
-3. Wait for released workers to complete and report back (do not poll in a loop if your runtime delivers notifications reactively).
+3. Main executes any fallback assignments in dependency order, respecting file ownership and isolation. Wait for released workers to complete and report back (do not poll in a loop if your runtime delivers notifications reactively).
 4. **Coordinate actively:**
    - **Rulings, not stalls:** When a worker hits a minor implementation ambiguity within the approved spec, issue a clear ruling so work keeps moving. Escalate to the user only for scope or architectural changes.
-   - **Quota/model changes:** Pause affected work. Explain the impact and obtain approval before switching models in place or re-dispatching on another model. Recheck runtime evidence before resuming.
+   - **Quota/model changes:** For failed automatic selections, use Main fallback. For explicit requirements, pause affected work. Explain the impact and obtain approval before switching models in place or re-dispatching on another model. Recheck runtime evidence before resuming.
 
 ## Phase 4: Integrate, Two-Stage Review & Verify
 
